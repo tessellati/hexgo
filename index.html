@@ -1,0 +1,1888 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Hexagonal Go Suite (P2P)</title>
+
+    <!-- PWA Manifest & App Icons -->
+    <link rel="manifest" href="manifest.json">
+    <link rel="icon" type="image/png" href="icon-192.png">
+    <link rel="apple-touch-icon" href="icon-192.png">
+    
+    <!-- iOS / Mobile Web App Meta Tags -->
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Hex Go">
+
+    <!-- External Service Worker Registration -->
+    <script>
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+                navigator.serviceWorker.register('./sw.js')
+                    .then(reg => console.log('Service Worker registered successfully!', reg.scope))
+                    .catch(err => console.warn('PWA Offline installation disabled.', err));
+            });
+        }
+    </script>
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <!-- React & ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+
+    <!-- Babel standalone -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <style>
+        body {
+            margin: 0; padding: 0;
+            font-family: ui-sans-serif, system-ui, sans-serif;
+            background-color: #0c0a09; color: #e7e5e4;
+            overscroll-behavior: none; /* Prevents pull-to-refresh on mobile */
+        }
+        .no-select { user-select: none; -webkit-user-select: none; }
+
+        /* Custom Scrollbar for side panels */
+        .custom-scrollbar::-webkit-scrollbar { width: 4px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #57534e; border-radius: 4px; }
+
+        /* Absolute no-scroll enforcement in landscape */
+        @media (orientation: landscape) {
+            body { overflow: hidden; }
+        }
+
+        /* Minimalist PWA Glare-Once Animation */
+        @keyframes shine-once {
+            0% { left: -100%; }
+            100% { left: 150%; }
+        }
+        .pwa-shine-once::after {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: -100%;
+            width: 50%;
+            height: 100%;
+            background: linear-gradient(
+                90deg,
+                rgba(255, 255, 255, 0) 0%,
+                rgba(255, 255, 255, 0.25) 50%,
+                rgba(255, 255, 255, 0) 100%
+            );
+            transform: skewX(-25deg);
+            animation: shine-once 1.2s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+            animation-delay: 1.5s; /* Short delay after initial compile load */
+        }
+    </style>
+</head>
+<body>
+
+    <div id="root">
+        <!-- Initial Compile Loading Screen -->
+        <div class="fixed inset-0 bg-[#0c0a09] flex flex-col items-center justify-center z-50 text-amber-500">
+            <svg class="animate-spin w-12 h-12 mb-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>
+            </svg>
+            <div class="text-[11px] font-black tracking-[0.2em] uppercase animate-pulse">Initializing Engine</div>
+        </div>
+    </div>
+
+    <script type="text/babel">
+        const { useState, useMemo, useEffect, useCallback, memo, useRef } = React;
+
+        // --- Custom SVG Icons ---
+        const Icon = ({ children, size=24, className="" }) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
+                {children}
+            </svg>
+        );
+        const Hexagon = (props) => <Icon {...props}><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></Icon>;
+        const RotateCcw = (props) => <Icon {...props}><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></Icon>;
+        const Flag = (props) => <Icon {...props}><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" x2="4" y1="22" y2="15"/></Icon>;
+        const Info = (props) => <Icon {...props}><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></Icon>;
+        const Undo2 = (props) => <Icon {...props}><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11"/></Icon>;
+        const Play = (props) => <Icon {...props}><polygon points="6 3 20 12 6 21 6 3"/></Icon>;
+        const Calculator = (props) => <Icon {...props}><rect width="16" height="20" x="4" y="2" rx="2"/><line x1="8" x2="16" y1="6" y2="6"/><line x1="16" x2="16" y1="14" y2="18"/><path d="M16 10h.01"/><path d="M12 10h.01"/><path d="M8 10h.01"/><path d="M12 14h.01"/><path d="M8 14h.01"/><path d="M12 18h.01"/><path d="M8 18h.01"/></Icon>;
+        const Wifi = (props) => <Icon {...props}><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" x2="12.01" y1="20" y2="20"/></Icon>;
+        const Copy = (props) => <Icon {...props}><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></Icon>;
+        const Loader2 = (props) => <Icon {...props}><path d="M21 12a9 9 0 1 1-6.219-8.56"/></Icon>;
+        const Send = (props) => <Icon {...props}><line x1="22" x2="11" y1="2" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></Icon>;
+        const MessageSquare = (props) => <Icon {...props}><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></Icon>;
+        const BookOpen = (props) => <Icon {...props}><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></Icon>;
+        const Download = (props) => <Icon {...props}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></Icon>;
+
+        // --- Audio Synthesizers ---
+        let audioCtx = null;
+        const initAudio = () => {
+            if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+        };
+
+        const playPop = () => {
+            try {
+                initAudio();
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(400, audioCtx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(100, audioCtx.currentTime + 0.05);
+                gain.gain.setValueAtTime(0.5, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.05);
+                osc.start();
+                osc.stop(audioCtx.currentTime + 0.05);
+            } catch(e) {}
+        };
+
+        const playChime = () => {
+            try {
+                initAudio();
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(880, audioCtx.currentTime);
+                gain.gain.setValueAtTime(0.2, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.5);
+                osc.start();
+                osc.stop(audioCtx.currentTime + 0.5);
+            } catch(e) {}
+        };
+
+        // --- Game Config & Constants ---
+        const HEX_SIZE = 26;
+        const HEX_DIRECTIONS = [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]];
+
+        const getHexPoints = (orientation) => {
+            return Array.from({ length: 6 }).map((_, i) => {
+                const angle_deg = orientation === 'vertical' ? (60 * i + 60) : (60 * i - 30);
+                const angle_rad = Math.PI / 180 * angle_deg;
+                return `${HEX_SIZE * Math.cos(angle_rad)},${HEX_SIZE * Math.sin(angle_rad)}`;
+            }).join(' ');
+        };
+
+        // --- Core Graph Generation Engine ---
+        const generateGraph = (radius, mode, orientation) => {
+            const nodes = {};
+            const adjacency = {};
+            const renderEdges = [];
+            const renderHexes = [];
+            const edgesSet = new Set();
+
+            const applyRot = (x, y) => orientation === 'vertical' ? { x: -y, y: x } : { x, y };
+
+            if (mode === 'faces') {
+                for (let q = -radius; q <= radius; q++) {
+                    let r1 = Math.max(-radius, -q - radius);
+                    let r2 = Math.min(radius, -q + radius);
+                    for (let r = r1; r <= r2; r++) {
+                        const key = `${q},${r}`;
+                        const cx = HEX_SIZE * Math.sqrt(3) * (q + r / 2);
+                        const cy = HEX_SIZE * 3 / 2 * r;
+
+                        const { x: finalX, y: finalY } = applyRot(cx, cy);
+
+                        nodes[key] = { id: key, x: finalX, y: finalY };
+                        adjacency[key] = new Set();
+                        renderHexes.push({ id: key, x: finalX, y: finalY });
+                    }
+                }
+                for (const key in nodes) {
+                    const [q, r] = key.split(',').map(Number);
+                    for (let [dq, dr] of HEX_DIRECTIONS) {
+                        const nKey = `${q+dq},${r+dr}`;
+                        if (nodes[nKey]) adjacency[key].add(nKey);
+                    }
+                }
+            } else {
+                for (let q = -radius; q <= radius; q++) {
+                    let r1 = Math.max(-radius, -q - radius);
+                    let r2 = Math.min(radius, -q + radius);
+                    for (let r = r1; r <= r2; r++) {
+                        const cx = HEX_SIZE * Math.sqrt(3) * (q + r / 2);
+                        const cy = HEX_SIZE * 3 / 2 * r;
+                        const hexVertices = [];
+
+                        for (let i = 0; i < 6; i++) {
+                            const angle_rad = Math.PI / 180 * (60 * i - 30);
+                            const vx = cx + HEX_SIZE * Math.cos(angle_rad);
+                            const vy = cy + HEX_SIZE * Math.sin(angle_rad);
+
+                            const rx = (Math.round(vx * 10) || 0);
+                            const ry = (Math.round(vy * 10) || 0);
+                            const key = `${rx},${ry}`;
+
+                            if (!nodes[key]) {
+                                const { x: finalX, y: finalY } = applyRot(vx, vy);
+                                nodes[key] = { id: key, x: finalX, y: finalY };
+                                adjacency[key] = new Set();
+                            }
+                            hexVertices.push(key);
+                        }
+
+                        for (let i = 0; i < 6; i++) {
+                            const v1 = hexVertices[i];
+                            const v2 = hexVertices[(i + 1) % 6];
+                            adjacency[v1].add(v2);
+                            adjacency[v2].add(v1);
+
+                            const edgeKey = [v1, v2].sort().join('::');
+                            edgesSet.add(edgeKey);
+                        }
+                    }
+                }
+                for (let ek of edgesSet) {
+                    const [id1, id2] = ek.split('::');
+                    renderEdges.push({ id: ek, v1: nodes[id1], v2: nodes[id2] });
+                }
+            }
+
+            const adjArray = {};
+            Object.keys(adjacency).forEach(k => adjArray[k] = Array.from(adjacency[k]));
+
+            return { nodes, adjacency: adjArray, renderEdges, renderHexes, totalNodes: Object.keys(nodes).length };
+        };
+
+        const useBoardGraph = (radius, mode, orientation) => {
+            return useMemo(() => generateGraph(radius, mode, orientation), [radius, mode, orientation]);
+        };
+
+        const getBoardString = (b) => Object.keys(b).sort().map(k => b[k] || '_').join('');
+
+        const getGroupAndLiberties = (board, startId, color, adjacency) => {
+            const visited = new Set();
+            const group = [];
+            const liberties = new Set();
+            const queue = [startId];
+            visited.add(startId);
+
+            while (queue.length > 0) {
+                const currId = queue.shift();
+                group.push({ id: currId });
+
+                for (let nId of (adjacency[currId] || [])) {
+                    const nColor = board[nId];
+                    if (nColor === null) {
+                        liberties.add(nId);
+                    } else if (nColor === color && !visited.has(nId)) {
+                        visited.add(nId);
+                        queue.push(nId);
+                    }
+                }
+            }
+            return { group, liberties: liberties.size };
+        };
+
+        const calculateScore = (finalBoard, adjacency) => {
+            let scoreB = 0;
+            let scoreW = 0;
+            const visited = new Set();
+            const boardKeys = Object.keys(finalBoard);
+            const territory = {};
+
+            boardKeys.forEach(id => {
+                if (finalBoard[id] === 'B') scoreB++;
+                if (finalBoard[id] === 'W') scoreW++;
+            });
+
+            boardKeys.forEach(id => {
+                if (finalBoard[id] === null && !visited.has(id)) {
+                    const emptyGroup = [];
+                    let reachesB = false;
+                    let reachesW = false;
+                    const queue = [id];
+                    visited.add(id);
+
+                    while (queue.length > 0) {
+                        const curr = queue.shift();
+                        emptyGroup.push(curr);
+
+                        for (let nId of (adjacency[curr] || [])) {
+                            const nColor = finalBoard[nId];
+                            if (nColor === 'B') reachesB = true;
+                            if (nColor === 'W') reachesW = true;
+                            if (nColor === null && !visited.has(nId)) {
+                                visited.add(nId);
+                                queue.push(nId);
+                            }
+                        }
+                    }
+                    if (reachesB && !reachesW) {
+                        scoreB += emptyGroup.length;
+                        emptyGroup.forEach(nodeId => territory[nodeId] = 'B');
+                    }
+                    if (reachesW && !reachesB) {
+                        scoreW += emptyGroup.length;
+                        emptyGroup.forEach(nodeId => territory[nodeId] = 'W');
+                    }
+                }
+            });
+            return { B: scoreB, W: scoreW + 6.5, territory };
+        };
+
+        const hasLegalMove = (board, player, history, adjacency) => {
+            const enemyColor = player === 'B' ? 'W' : 'B';
+
+            for (let id of Object.keys(board)) {
+                if (board[id] !== null) continue;
+
+                const tempBoard = { ...board, [id]: player };
+                let capturedIds = [];
+
+                for (let nId of (adjacency[id] || [])) {
+                    if (tempBoard[nId] === enemyColor) {
+                        const { group, liberties } = getGroupAndLiberties(tempBoard, nId, enemyColor, adjacency);
+                        if (liberties === 0) group.forEach(g => capturedIds.push(g.id));
+                    }
+                }
+
+                const uniqueCaptures = [...new Set(capturedIds)];
+                uniqueCaptures.forEach(capId => { tempBoard[capId] = null; });
+
+                const selfGroup = getGroupAndLiberties(tempBoard, id, player, adjacency);
+                if (selfGroup.liberties === 0 && uniqueCaptures.length === 0) continue;
+
+                const boardHash = getBoardString(tempBoard);
+                if (history && (history instanceof Set ? history.has(boardHash) : history.includes?.(boardHash))) continue;
+
+                return true;
+            }
+            return false;
+        };
+
+        // --- Conventional Dynamic REST Credentials Auto-Fetcher Helper ---
+        const fetchRESTTurnCredentials = async (endpoint, ident, secret, channel) => {
+            let url = endpoint.trim();
+            if (channel.trim()) {
+                if (!url.endsWith('/')) {
+                    url += '/';
+                }
+                url += encodeURIComponent(channel.trim());
+            }
+
+            const authHeader = 'Basic ' + btoa(`${ident.trim()}:${secret.trim()}`);
+            
+            const response = await fetch(url, {
+                method: 'PUT',
+                headers: {
+                    'Authorization': authHeader,
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({ format: "urls" })
+            });
+            
+            if (!response.ok) {
+                throw new Error(`REST API returned status code ${response.status}`);
+            }
+            
+            const data = await response.json();
+            
+            // Extract ICE structure using standard TURN JSON schemas
+            const iceServers = data.v?.iceServers || data.iceServers || data.v || data;
+            let turnUrls = [];
+            let turnUser = '';
+            let turnCred = '';
+            
+            if (Array.isArray(iceServers)) {
+                const turnServer = iceServers.find(s => s.credential && s.username);
+                if (turnServer) {
+                    turnUrls = Array.isArray(turnServer.urls) ? turnServer.urls : [turnServer.urls];
+                    turnUser = turnServer.username;
+                    turnCred = turnServer.credential;
+                } else {
+                    iceServers.forEach(s => {
+                        const urls = Array.isArray(s.urls) ? s.urls : [s.urls];
+                        const cleanTurns = urls.filter(u => u.startsWith('turn:') || u.startsWith('turns:'));
+                        if (cleanTurns.length > 0) {
+                            turnUrls.push(...cleanTurns);
+                            if (s.username) turnUser = s.username;
+                            if (s.credential) turnCred = s.credential;
+                        }
+                    });
+                }
+            } else if (iceServers && typeof iceServers === 'object') {
+                turnUrls = Array.isArray(iceServers.urls) ? iceServers.urls : [iceServers.urls];
+                turnUser = iceServers.username || '';
+                turnCred = iceServers.credential || '';
+            }
+            
+            const filteredUrls = turnUrls.filter(u => u.startsWith('turn:') || u.startsWith('turns:'));
+            const finalUrlsStr = (filteredUrls.length > 0 ? filteredUrls : turnUrls).join(', ');
+            
+            if (!finalUrlsStr || !turnUser || !turnCred) {
+                throw new Error("Could not parse valid TURN credential paths from API payload");
+            }
+            
+            return {
+                url: finalUrlsStr,
+                username: turnUser,
+                credential: turnCred
+            };
+        };
+
+        // --- Node Component ---
+        const NodePoint = memo(({ node, color, territoryColor, isLastMove, onClick, currentPlayer, gameOver, mode, isMyTurn, isPending, isRemotePreview }) => {
+            const hitRadius = mode === 'faces' ? HEX_SIZE * 0.9 : HEX_SIZE * 0.55;
+            const stoneRadius = mode === 'faces' ? HEX_SIZE * 0.68 : HEX_SIZE * 0.44;
+
+            // Liberty 3 Territory Hint Point Logic
+            let dotFill = "#754720";
+            let dotOpacity = "0.7";
+            let dotRadius = "2.5";
+            if (!color && mode === 'vertices' && territoryColor) {
+                dotFill = territoryColor === 'B' ? "rgba(0, 0, 0, 0.7)" : "rgba(255, 255, 255, 0.8)";
+                dotRadius = "4.5";
+                dotOpacity = "1";
+            }
+
+            // Standard vertex dot render conditions - completely removed any hover-state interactions
+            const showDot = !color && mode === 'vertices' && !isPending && !isRemotePreview;
+
+            return (
+                <g transform={`translate(${node.x}, ${node.y})`}
+                   onClick={() => onClick(node.id)}
+                >
+                    <circle cx="0" cy="0" r={hitRadius} fill="transparent" className={isMyTurn && !color ? "cursor-pointer" : "cursor-not-allowed"} />
+
+                    {showDot && (
+                        <circle cx="0" cy="0" r={dotRadius} fill={dotFill} opacity={dotOpacity} />
+                    )}
+
+                    {/* Local pending move preview */}
+                    {isPending && (
+                        <circle cx="0" cy="0" r={stoneRadius} fill={`url(#grad${currentPlayer})`} opacity="0.75" className="pointer-events-none animate-pulse" />
+                    )}
+
+                    {/* Remote opponent pending move preview */}
+                    {isRemotePreview && !color && !isPending && (
+                        <circle cx="0" cy="0" r={stoneRadius} fill={`url(#grad${currentPlayer})`} opacity="0.4" className="pointer-events-none animate-pulse" />
+                    )}
+
+                    {/* Final confirmed stone */}
+                    {color && !isPending && (
+                        <circle cx="0" cy="0" r={stoneRadius} fill={`url(#grad${color})`} filter="url(#shadow)" className="pointer-events-none" />
+                    )}
+
+                    {isLastMove && color && !isPending && (
+                        <circle cx="0" cy="0" r={stoneRadius * 0.28} fill={color === 'B' ? '#fff' : '#000'} opacity="0.65" className="pointer-events-none"/>
+                    )}
+                </g>
+            );
+        });
+
+        // --- WebRTC P2P Constants & Helpers ---
+        const STUN_SERVERS = [
+            { urls: 'stun:stun.l.google.com:19302' },
+            { urls: 'stun:stun1.l.google.com:19302' },
+        ];
+
+        // Compact SDP encoder with optional TURN credentials package for automated transmission
+        const encodeToken = (obj, connectionTarget = 'global', turnConfig = null) => {
+            if (!obj || !obj.sdp) return '';
+            const typeVal = obj.type === 'offer' ? 1 : 2;
+            const ufrag = (obj.sdp.match(/a=ice-ufrag:([^\r\n\s]+)/) || [])[1] || '';
+            const pwd   = (obj.sdp.match(/a=ice-pwd:([^\r\n\s]+)/)   || [])[1] || '';
+            const fpRaw = (obj.sdp.match(/a=fingerprint:sha-256\s+([^\r\n\s]+)/i) || [])[1] || '';
+            const fp = fpRaw.replace(/:/g, '').toLowerCase();
+
+            const candidates = [];
+            const candRegex = /a=candidate:(\S+)\s+(\d+)\s+(\S+)\s+(\d+)\s+(\S+)\s+(\d+)\s+typ\s+(\S+)(?:\s+raddr\s+(\S+)\s+rport\s+(\d+))?/g;
+            let m;
+            while ((m = candRegex.exec(obj.sdp)) !== null) {
+                const [, f, c, p, pr, ip, po, t, ra, rp] = m;
+                if (connectionTarget === 'local' && t !== 'host') continue;
+                if (connectionTarget !== 'local' && t !== 'srflx' && t !== 'relay') continue;
+                const cand = { f, c, p, pr, ip, po, t };
+                if (ra) cand.ra = ra;
+                if (rp) cand.rp = rp;
+                candidates.push(cand);
+            }
+
+            const compact = { v: 1, t: typeVal, l: connectionTarget === 'local' ? 1 : 0, u: ufrag, p: pwd, f: fp, c: candidates };
+            
+            // Inject optional TURN Server credentials into token so peer automatically connects without manual setup
+            if (turnConfig && turnConfig.url) {
+                compact.tu = turnConfig.url;
+                if (turnConfig.username) compact.ts = turnConfig.username;
+                if (turnConfig.credential) compact.tc = turnConfig.credential;
+            }
+
+            return btoa(JSON.stringify(compact)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+        };
+
+        const decodeToken = (str) => {
+            try {
+                if (!str) return null;
+                let base64 = str.replace(/-/g, '+').replace(/_/g, '/');
+                while (base64.length % 4) base64 += '=';
+                const compact = JSON.parse(atob(base64));
+                const type = compact.t === 1 ? 'offer' : 'answer';
+                const connectionTarget = compact.l === 1 ? 'local' : 'global';
+                const setupRole = type === 'offer' ? 'actpass' : 'active';
+                let fp = compact.f || '';
+                if (fp && !fp.includes(':')) {
+                    fp = Array.from({ length: fp.length / 2 }, (_, i) => fp.substring(i * 2, i * 2 + 2).toUpperCase()).join(':');
+                }
+                const lines = [
+                    'v=0', 'o=- 1234567890 2 IN IP4 127.0.0.1', 's=-', 't=0 0',
+                    'a=group:BUNDLE 0', 'a=msid-semantic: WMS',
+                    'm=application 9 UDP/DTLS/SCTP webrtc-datachannel',
+                    'c=IN IP4 0.0.0.0', 'a=mid:0', 'a=setup:' + setupRole,
+                    'a=sctp-port:5000',
+                    'a=ice-ufrag:' + compact.u, 'a=ice-pwd:' + compact.p,
+                    'a=fingerprint:sha-256 ' + fp,
+                ];
+                if (Array.isArray(compact.c)) {
+                    compact.c.forEach(c => {
+                        let line = `a=candidate:${c.f} ${c.c} ${c.p} ${c.pr} ${c.ip} ${c.po} typ ${c.t}`;
+                        if (c.ra && c.rp) line += ` raddr ${c.ra} rport ${c.rp}`;
+                        lines.push(line);
+                    });
+                }
+                const res = { type, sdp: lines.join('\r\n') + '\r\n', connectionTarget };
+                if (compact.tu) {
+                    res.turnConfig = { url: compact.tu, username: compact.ts || '', credential: compact.tc || '' };
+                }
+                return res;
+            } catch (e) {
+                console.error("Token decode failure.", e);
+                return null;
+            }
+        };
+
+        const waitForIceGathering = (pc, connectionTarget = 'global', hasTurn = false) => {
+            return new Promise((resolve) => {
+                let resolved = false;
+                const done = () => { if (!resolved) { resolved = true; clearTimeout(timeout); resolve(); } };
+                const maxWaitTime = hasTurn ? 6500 : 4000;
+                const timeout = setTimeout(done, maxWaitTime);
+
+                pc.onicecandidate = (event) => {
+                    if (!event.candidate) { 
+                        console.log("ICE candidate gathering concluded.");
+                        done(); 
+                        return; 
+                    }
+                    const candStr = event.candidate.candidate;
+                    console.log("Gathered candidate path:", candStr);
+                    
+                    if (connectionTarget === 'local') {
+                        if (candStr.includes('typ host')) setTimeout(done, 200);
+                    } else {
+                        if (hasTurn) {
+                            // If we have a TURN configured, we MUST wait until we collect the TURN 'relay' candidate
+                            if (candStr.includes('typ relay')) {
+                                console.log("✔ Relay candidate found! Resolving WebRTC topology...");
+                                setTimeout(done, 600); // Small buffer to capture alternate fallback transports
+                            }
+                        } else {
+                            if (candStr.includes('typ srflx')) {
+                                setTimeout(done, 300);
+                            }
+                        }
+                    }
+                };
+                pc.onicegatheringstatechange = () => { 
+                    console.log("ICE Gathering State state change:", pc.iceGatheringState);
+                    if (pc.iceGatheringState === 'complete') done(); 
+                };
+            });
+        };
+
+        // --- Main Controller App ---
+        function HexGoSuite() {
+            // -- Game State --
+            const [mode, setMode] = useState('vertices');
+            const [radius, setRadius] = useState(4);
+            const [orientation, setOrientation] = useState('vertical');
+            const graph = useBoardGraph(radius, mode, orientation);
+
+            const [board, setBoard] = useState({});
+            const [currentPlayer, setCurrentPlayer] = useState('B');
+            const [prisoners, setPrisoners] = useState({ B: 0, W: 0 });
+            const [passes, setPasses] = useState(0);
+            const [lastMove, setLastMove] = useState(null);
+            const [history, setHistory] = useState(new Set());
+            const [actionHistory, setActionHistory] = useState([]);
+
+            const [gameOver, setGameOver] = useState(false);
+            const [finalScores, setFinalScores] = useState(null);
+            const [winnerMessage, setWinnerMessage] = useState(null);
+            const [toast, setToast] = useState(null);
+            const [showRules, setShowRules] = useState(false);
+
+            // -- Move Confirmation State --
+            const [pendingAction, setPendingAction] = useState(null);
+            const [remotePreview, setRemotePreview] = useState(null);
+
+            // -- P2P Multiplayer State --
+            const [playMode, setPlayMode] = useState('local');
+            const [connectionTarget, setConnectionTarget] = useState('global');
+            const [p2pStatus, setP2pStatus] = useState('disconnected');
+            const [myRole, setMyRole] = useState(null);
+            const [localToken, setLocalToken] = useState('');
+            const [remoteToken, setRemoteToken] = useState('');
+            const [lastMoveTime, setLastMoveTime] = useState(0);
+            const [undoTimeLeft, setUndoTimeLeft] = useState(0);
+            const [isOpponentOnline, setIsOpponentOnline] = useState(true);
+            const [isConnecting, setIsConnecting] = useState(false);
+            const lastPingRef = useRef(Date.now());
+
+            // -- PWA Install Promo Properties --
+            const [deferredInstallPrompt, setDeferredInstallPrompt] = useState(null);
+            const [isInstallable, setIsInstallable] = useState(false);
+            const [isPWAInstalled, setIsPWAInstalled] = useState(false);
+
+            // -- TURN Server Config (optional, user-supplied) --
+            const [turnUrl, setTurnUrl] = useState('');
+            const [turnUsername, setTurnUsername] = useState('');
+            const [turnCredential, setTurnCredential] = useState('');
+            const [showTurnConfig, setShowTurnConfig] = useState(false);
+            const [decodedTurnConfig, setDecodedTurnConfig] = useState(null);
+
+            // -- Dynamic API Credentials Integration States (Generic REST API client) --
+            const [turnConfigMode, setTurnConfigMode] = useState('manual'); // 'manual' | 'api'
+            const [apiEndpoint, setApiEndpoint] = useState('');
+            const [apiIdent, setApiIdent] = useState('');
+            const [apiSecret, setApiSecret] = useState('');
+            const [apiChannel, setApiChannel] = useState('');
+
+            // Listen for browser's eligibility for direct user-activated download
+            useEffect(() => {
+                const handleBeforeInstall = (e) => {
+                    e.preventDefault();
+                    setDeferredInstallPrompt(e);
+                    setIsInstallable(true);
+                };
+
+                window.addEventListener('beforeinstallprompt', handleBeforeInstall);
+
+                // Check if already opened within app frame sandbox
+                if (window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone) {
+                    setIsPWAInstalled(true);
+                }
+
+                return () => {
+                    window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
+                };
+            }, []);
+
+            const triggerPwaInstallation = async () => {
+                if (!deferredInstallPrompt) return;
+                setIsInstallable(false);
+                deferredInstallPrompt.prompt();
+                const { outcome } = await deferredInstallPrompt.userChoice;
+                if (outcome === 'accepted') {
+                    showMessage("Thank you! Hex Go has been added.");
+                    setIsPWAInstalled(true);
+                } else {
+                    // Restore option if they chose to reject the frame window modal
+                    setIsInstallable(true);
+                }
+                setDeferredInstallPrompt(null);
+            };
+
+            // Build ICE servers, split by spaces/newlines/commas to correctly resolve fallback TURN URLs
+            const buildIceServers = (receivedTurn = null, manualOverrides = null) => {
+                const servers = [...STUN_SERVERS];
+                const activeUrl = receivedTurn?.url || manualOverrides?.url || turnUrl.trim();
+                const activeUser = receivedTurn?.username || manualOverrides?.username || turnUsername.trim();
+                const activeCred = receivedTurn?.credential || manualOverrides?.credential || turnCredential.trim();
+
+                if (activeUrl) {
+                    const parsedUrls = activeUrl.split(/[\s,;\n\r]+/).filter(Boolean).map(url => {
+                        let formatted = url.trim();
+                        // Automatically prepends turn: ONLY if user completely forgets protocol structure
+                        if (!/^turns?:/i.test(formatted)) {
+                            formatted = 'turn:' + formatted;
+                        }
+                        return formatted;
+                    });
+
+                    if (parsedUrls.length > 0) {
+                        const entry = { urls: parsedUrls };
+                        if (activeUser) entry.username = activeUser;
+                        if (activeCred) entry.credential = activeCred;
+                        servers.push(entry);
+                        console.log("Successfully loaded active TURN servers:", parsedUrls);
+                    }
+                }
+                return { iceServers: servers };
+            };
+
+            // Reset connecting state on status change
+            useEffect(() => {
+                if (p2pStatus === 'connected' || p2pStatus === 'disconnected') {
+                    setIsConnecting(false);
+                }
+            }, [p2pStatus]);
+
+            // -- Chat State --
+            const [chatMessages, setChatMessages] = useState([]);
+            const [chatInput, setChatInput] = useState('');
+            const chatEndRef = useRef(null);
+
+            const peerConnection = useRef(null);
+            const dataChannel = useRef(null);
+
+            const hexPoints = useMemo(() => getHexPoints(orientation), [orientation]);
+
+            const gameStateRef = useRef({});
+            useEffect(() => {
+                gameStateRef.current = {
+                    board, currentPlayer, prisoners, passes, lastMove, history, 
+                    actionHistory, mode, radius, gameOver, finalScores, winnerMessage, myRole
+                };
+            }, [board, currentPlayer, prisoners, passes, lastMove, history, actionHistory, mode, radius, gameOver, finalScores, winnerMessage, myRole]);
+
+            const callbacksRef = useRef({});
+            const liveScore = useMemo(() => calculateScore(board, graph.adjacency), [board, graph.adjacency]);
+
+            // --- UX Navigation Lock-In & Security Traps ---
+            const movesHaveBegun = useMemo(() => {
+                const hasStones = Object.values(board).some(stone => stone !== null);
+                return hasStones || passes > 0;
+            }, [board, passes]);
+
+            const isEngaged = useMemo(() => {
+                if (playMode === 'local') return movesHaveBegun && !gameOver;
+                return !['disconnected', 'host_idle', 'client_input_offer'].includes(p2pStatus);
+            }, [playMode, p2pStatus, movesHaveBegun, gameOver]);
+
+            const isEngagedRef = useRef(false);
+
+            useEffect(() => {
+                if (isEngaged && !isEngagedRef.current) {
+                    window.history.pushState({ trap: true }, '', window.location.href);
+                }
+                isEngagedRef.current = isEngaged;
+            }, [isEngaged]);
+
+            useEffect(() => {
+                const handleBeforeUnload = (e) => {
+                    if (isEngagedRef.current) {
+                        e.preventDefault();
+                        e.returnValue = '';
+                    }
+                };
+                window.addEventListener('beforeunload', handleBeforeUnload);
+
+                const handlePopState = (e) => {
+                    if (isEngagedRef.current) {
+                        const confirmLeave = window.confirm("Abandon the current match? Your connection will be lost.");
+                        if (!confirmLeave) {
+                            window.history.pushState({ trap: true }, '', window.location.href);
+                        } else {
+                            isEngagedRef.current = false;
+                            window.history.back(); 
+                        }
+                    }
+                };
+                window.addEventListener('popstate', handlePopState);
+
+                return () => {
+                    window.removeEventListener('beforeunload', handleBeforeUnload);
+                    window.removeEventListener('popstate', handlePopState);
+                };
+            }, []);
+
+            // Dynamic Viewbox Calculation
+            const { viewBoxStr } = useMemo(() => {
+                const nodeArr = Object.values(graph.nodes);
+                if (nodeArr.length === 0) return { viewBoxStr: "-100 -100 200 200" };
+                let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+                nodeArr.forEach(n => {
+                    if (n.x < minX) minX = n.x;
+                    if (n.x > maxX) maxX = n.x;
+                    if (n.y < minY) minY = n.y;
+                    if (n.y > maxY) maxY = n.y;
+                });
+                const pad = HEX_SIZE * 1.1;
+                return { viewBoxStr: `${minX - pad} ${minY - pad} ${(maxX - minX) + pad * 2} ${(maxY - minY) + pad * 2}` };
+            }, [graph]);
+
+            const showMessage = useCallback((msg) => {
+                setToast(msg);
+                playChime();
+                setTimeout(() => setToast(null), 3500);
+            }, []);
+
+            const resetGameLocal = useCallback((nodes, totalNodes) => {
+                const newBoard = {};
+                Object.keys(nodes).forEach(id => newBoard[id] = null);
+                setBoard(newBoard);
+                setCurrentPlayer('B');
+                setPrisoners({ B: 0, W: 0 });
+                setPasses(0);
+                setGameOver(false);
+                setWinnerMessage(null);
+                setFinalScores(null);
+                setLastMove(null);
+                setActionHistory([]);
+                setHistory(new Set());
+                setPendingAction(null);
+                setRemotePreview(null);
+                setLastMoveTime(0);
+                setChatMessages([]);
+            }, []);
+
+            useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [chatMessages]);
+
+            // Auto-Game Over Validator
+            useEffect(() => {
+                if (playMode !== 'local' || gameOver || Object.keys(board).length === 0) return;
+                const boardKeys = Object.keys(board);
+                if (boardKeys.length !== graph.totalNodes || boardKeys.some(k => !graph.nodes[k])) return;
+
+                const bCanMove = hasLegalMove(board, 'B', history, graph.adjacency);
+                const wCanMove = hasLegalMove(board, 'W', history, graph.adjacency);
+
+                if (!bCanMove && !wCanMove && passes < 2) {
+                    setGameOver(true);
+                    const computedScore = calculateScore(board, graph.adjacency);
+                    setFinalScores(computedScore);
+                    setWinnerMessage(computedScore.B > computedScore.W ? 'Black Wins!' : 'White Wins!');
+                    showMessage("Game Over: No valid legal moves left.");
+                }
+            }, [board, history, graph, gameOver, passes, playMode, showMessage]);
+
+            const lastLayout = useRef(`${mode}-${radius}-${playMode}`);
+            useEffect(() => {
+                const currentLayout = `${mode}-${radius}-${playMode}`;
+                const isInitial = Object.keys(board).length === 0;
+                if (playMode === 'local' && (isInitial || lastLayout.current !== currentLayout)) {
+                    resetGameLocal(graph.nodes, graph.totalNodes);
+                    setMyRole(null);
+                    lastLayout.current = currentLayout;
+                }
+            }, [graph, playMode, mode, radius, resetGameLocal, board]);
+
+            useEffect(() => { setPendingAction(null); }, [playMode, p2pStatus]);
+
+            // Ping Subsystem
+            useEffect(() => {
+                if (playMode === 'local' || p2pStatus !== 'connected') return;
+                const pingInterval = setInterval(() => {
+                    if (dataChannel.current?.readyState === 'open') {
+                        try { dataChannel.current.send(JSON.stringify({ type: 'PING' })); } catch(e){}
+                    }
+                    setIsOpponentOnline(Date.now() - lastPingRef.current <= 12000);
+                }, 3000);
+                return () => clearInterval(pingInterval);
+            }, [playMode, p2pStatus]);
+
+            // Real-Time Notification for Connection Changes
+            const prevOnlineRef = useRef(isOpponentOnline);
+            useEffect(() => {
+                if (playMode === 'local' || p2pStatus !== 'connected') {
+                    prevOnlineRef.current = isOpponentOnline;
+                    return;
+                }
+                if (prevOnlineRef.current !== isOpponentOnline) {
+                    if (!isOpponentOnline) showMessage("Peer is away or connection dropped.");
+                    else showMessage("Peer has reconnected.");
+                    prevOnlineRef.current = isOpponentOnline;
+                }
+            }, [isOpponentOnline, playMode, p2pStatus, showMessage]);
+
+            // ---- WEBRTC PEER-TO-PEER LOGIC ----
+            const applySyncState = useCallback((data) => {
+                if (data.mode && data.mode !== mode) setMode(data.mode);
+                if (data.radius && data.radius !== radius) setRadius(data.radius);
+                if (data.board) setBoard(data.board);
+                if (data.currentPlayer) setCurrentPlayer(data.currentPlayer);
+                if (data.prisoners) setPrisoners(data.prisoners);
+                if (data.passes !== undefined) {
+                    const current = gameStateRef.current;
+                    if (data.passes > current.passes && playMode !== 'local') {
+                        showMessage(`${current.currentPlayer === 'B' ? 'Black' : 'White'} passed.`);
+                    }
+                    setPasses(data.passes);
+                }
+                if (data.lastMove !== undefined) setLastMove(data.lastMove);
+                if (data.history) setHistory(new Set(data.history));
+                if (data.gameOver !== undefined) setGameOver(data.gameOver);
+                if (data.finalScores !== undefined) setFinalScores(data.finalScores);
+                if (data.winnerMessage !== undefined) setWinnerMessage(data.winnerMessage);
+                if (data.clearHistory) setActionHistory([]);
+
+                setRemotePreview(null);
+
+                if (data.roleAssignment && playMode === 'p2p_client') {
+                    const clientRole = data.roleAssignment === 'B' ? 'W' : 'B';
+                    setMyRole(clientRole);
+                    showMessage(`Host switched layout. You are now ${clientRole === 'B' ? 'Black' : 'White'}.`);
+                }
+            }, [mode, radius, playMode, showMessage]);
+
+            const performLocalUndo = useCallback(() => {
+                const current = gameStateRef.current;
+                if (current.actionHistory.length === 0) return;
+                const prev = current.actionHistory[current.actionHistory.length - 1];
+                setBoard(prev.board); setCurrentPlayer(prev.currentPlayer); setPrisoners(prev.prisoners);
+                setPasses(prev.passes); setLastMove(prev.lastMove); setHistory(prev.historySet);
+                setActionHistory(curr => curr.slice(0, -1)); setGameOver(false);
+                setWinnerMessage(null); setFinalScores(null); setPendingAction(null); setRemotePreview(null); setLastMoveTime(0);
+                playPop();
+            }, []);
+
+            useEffect(() => { callbacksRef.current = { applySyncState, performLocalUndo }; }, [applySyncState, performLocalUndo]);
+
+            const setupDataChannel = useCallback((channel) => {
+                channel.onopen = () => {
+                    setP2pStatus('connected');
+                    lastPingRef.current = Date.now();
+                    setIsOpponentOnline(true);
+                    setIsConnecting(false);
+                    showMessage("P2P Connection Established!");
+
+                    if (playMode === 'p2p_host') {
+                        const current = gameStateRef.current;
+                        const stateObj = {
+                            mode: current.mode, radius: current.radius, board: current.board,
+                            currentPlayer: current.currentPlayer, prisoners: current.prisoners,
+                            passes: current.passes, lastMove: current.lastMove,
+                            history: Array.from(current.history), gameOver: current.gameOver,
+                            finalScores: current.finalScores, winnerMessage: current.winnerMessage,
+                            roleAssignment: current.myRole || 'B'
+                        };
+                        channel.send(JSON.stringify({ type: 'SYNC', payload: stateObj, isMove: false }));
+                    }
+                };
+                channel.onclose = () => {
+                    setP2pStatus('disconnected');
+                    setIsConnecting(false);
+                    showMessage("Peer disconnected.");
+                };
+                channel.onmessage = (event) => {
+                    lastPingRef.current = Date.now();
+                    setIsOpponentOnline(true);
+                    try {
+                        const data = JSON.parse(event.data);
+                        if (data.type === 'PING') return;
+                        if (data.type === 'SYNC') {
+                            if (data.isMove) {
+                                const current = gameStateRef.current;
+                                setActionHistory(prev => [...prev, {
+                                    board: current.board, currentPlayer: current.currentPlayer,
+                                    prisoners: current.prisoners, passes: current.passes,
+                                    lastMove: current.lastMove, historySet: new Set(current.history)
+                                }]);
+                            }
+                            callbacksRef.current.applySyncState(data.payload);
+                        } else if (data.type === 'UNDO') {
+                            callbacksRef.current.performLocalUndo();
+                        } else if (data.type === 'CHAT') {
+                            setChatMessages(prev => [...prev, { sender: 'Peer', text: data.payload, id: Date.now() }]);
+                            showMessage(`💬 ${data.payload.length > 20 ? data.payload.substring(0, 20) + '...' : data.payload}`);
+                        } else if (data.type === 'PREVIEW') {
+                            setRemotePreview(data.payload);
+                        }
+                    } catch (e) { console.error("Error parsing P2P message", e); }
+                };
+                dataChannel.current = channel;
+            }, [playMode, showMessage]);
+
+            const syncStateToPeer = useCallback((stateObj, isMove = false) => {
+                if (dataChannel.current && dataChannel.current.readyState === 'open') {
+                    dataChannel.current.send(JSON.stringify({ type: 'SYNC', payload: stateObj, isMove }));
+                }
+            }, []);
+
+            const updateGameSession = useCallback((updatedFields, isMove = false) => {
+                applySyncState(updatedFields);
+                if (playMode !== 'local') {
+                    const payload = { ...updatedFields };
+                    if (payload.history instanceof Set) payload.history = Array.from(payload.history);
+                    syncStateToPeer(payload, isMove);
+                }
+            }, [playMode, applySyncState, syncStateToPeer]);
+
+            const switchMode = (newMode) => {
+                if (isEngagedRef.current && newMode !== playMode) {
+                    const confirmMsg = playMode === 'local' 
+                        ? "Abandon the current local match?" 
+                        : "Disconnect and abandon the current P2P session?";
+                    if (!window.confirm(confirmMsg)) return;
+                }
+
+                if (peerConnection.current) {
+                    try {
+                        peerConnection.current.close();
+                    } catch(e){}
+                    peerConnection.current = null;
+                }
+                if (newMode === 'local') {
+                    setPlayMode('local'); setP2pStatus('disconnected'); setMyRole(null);
+                } else if (newMode === 'host') {
+                    setPlayMode('p2p_host'); setP2pStatus('host_idle'); setLocalToken(''); setRemoteToken(''); setMyRole('B'); setDecodedTurnConfig(null);
+                } else if (newMode === 'client') {
+                    setPlayMode('p2p_client'); setP2pStatus('client_input_offer'); setLocalToken(''); setRemoteToken(''); setMyRole(null); setDecodedTurnConfig(null);
+                }
+                setIsConnecting(false); setPendingAction(null); setRemotePreview(null); setChatMessages([]); setIsOpponentOnline(true);
+            };
+
+            const generateRoomToken = async () => {
+                setP2pStatus('host_gathering');
+                if (!myRole) setMyRole('B');
+
+                let activeUrl = turnUrl.trim();
+                let activeUser = turnUsername.trim();
+                let activeCred = turnCredential.trim();
+
+                // Dynamic REST API Credentials Fetcher Integration (Compatible with any conventional token payload)
+                if (connectionTarget === 'global' && turnConfigMode === 'api') {
+                    if (!apiEndpoint.trim() || !apiIdent.trim() || !apiSecret.trim()) {
+                        showMessage("Please fill out the Endpoint, Ident, and Secret fields.");
+                        setP2pStatus('host_idle');
+                        return;
+                    }
+                    try {
+                        const fetched = await fetchRESTTurnCredentials(
+                            apiEndpoint.trim(),
+                            apiIdent.trim(),
+                            apiSecret.trim(),
+                            apiChannel.trim()
+                        );
+                        activeUrl = fetched.url;
+                        activeUser = fetched.username;
+                        activeCred = fetched.credential;
+                        
+                        // Sync fetched configurations back to user manual inputs for transparency
+                        setTurnUrl(fetched.url);
+                        setTurnUsername(fetched.username);
+                        setTurnCredential(fetched.credential);
+                    } catch (err) {
+                        console.error("Dynamic credential fetch failed:", err);
+                        showMessage(`API Fetch Error: ${err.message || "Failed to resolve endpoints"}`);
+                        setP2pStatus('host_idle');
+                        return;
+                    }
+                }
+
+                try {
+                    if (peerConnection.current) {
+                        try { peerConnection.current.close(); } catch(e){}
+                    }
+
+                    const iceOverrides = (activeUrl) ? { url: activeUrl, username: activeUser, credential: activeCred } : null;
+                    const pc = new RTCPeerConnection(buildIceServers(null, iceOverrides));
+                    peerConnection.current = pc;
+                    
+                    pc.oniceconnectionstatechange = () => {
+                        console.log("Host ICE connection change:", pc.iceConnectionState);
+                        if (pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'closed') {
+                            showMessage("P2P Route failed. Verify your TURN settings.");
+                            setIsConnecting(false);
+                        }
+                    };
+
+                    setupDataChannel(pc.createDataChannel('hexgo'));
+
+                    const offer = await pc.createOffer();
+                    await pc.setLocalDescription(offer);
+
+                    const hasTurn = !!(activeUrl);
+                    await waitForIceGathering(pc, connectionTarget, hasTurn);
+
+                    // package optional TURN parameters so client can automatically configure TURN connection routes
+                    const hostTurn = activeUrl ? { url: activeUrl, username: activeUser, credential: activeCred } : null;
+                    setLocalToken(encodeToken(pc.localDescription, connectionTarget, hostTurn));
+                    setP2pStatus('host_wait_answer');
+                } catch (err) {
+                    console.error("generateRoomToken failed:", err);
+                    const detail = err?.message ? `: ${err.message}` : '';
+                    showMessage(`Token error${detail}`);
+                    setP2pStatus('host_idle');
+                }
+            };
+
+            const acceptAnswerAsHost = async () => {
+                if (!remoteToken) return;
+                const answer = decodeToken(remoteToken);
+                if (!answer) { 
+                    showMessage("Invalid Token: Not a valid Answer token format."); 
+                    return; 
+                }
+
+                // SECURE HANDSHAKE check: Prevent matching Host Offer to Host Connection
+                if (answer.type !== 'answer') {
+                    showMessage("P2P Connection Error: You pasted an Offer token. Please paste the Client's generated Answer token instead.");
+                    return;
+                }
+
+                if (!peerConnection.current) {
+                    showMessage("Connection dropped or reset. Please regenerate Room Code.");
+                    setP2pStatus('host_idle');
+                    return;
+                }
+
+                const currentState = peerConnection.current.signalingState;
+                if (currentState !== 'have-local-offer') {
+                    if (currentState === 'stable') {
+                        showMessage("Handshake already set. If connection remains pending, a TURN server is required to bridge your devices.");
+                    } else {
+                        showMessage(`Connection state is in unexpected state: ${currentState}. Please regenerate Host Room Offer.`);
+                    }
+                    return;
+                }
+
+                try { 
+                    setIsConnecting(true);
+                    
+                    // Fail-safe protection: if WebRTC candidate pathing fails to resolve inside 15 seconds, unlock button
+                    setTimeout(() => {
+                        setIsConnecting(currentConnecting => {
+                            if (currentConnecting && p2pStatus !== 'connected') {
+                                showMessage("Handshake attempt timed out. Double-check your TURN server configurations.");
+                                return false;
+                            }
+                            return currentConnecting;
+                        });
+                    }, 15000);
+
+                    await peerConnection.current.setRemoteDescription(answer); 
+                } catch (e) {
+                    console.error("acceptAnswerAsHost setRemoteDescription failed:", e);
+                    const detail = e?.message ? `: ${e.message}` : '';
+                    showMessage(`Failed to apply client handshake token${detail}`);
+                    setIsConnecting(false);
+                }
+            };
+
+            const connectToHostAsClient = async () => {
+                if (!remoteToken) return;
+                const decoded = decodeToken(remoteToken);
+                if (!decoded) { 
+                    showMessage("Invalid Token: Not a valid Host token format."); 
+                    return; 
+                }
+
+                // SECURE HANDSHAKE check: Prevent client from matching another Answer
+                if (decoded.type !== 'offer') {
+                    showMessage("P2P Connection Error: You pasted an Answer token. Please paste the Host's original Offer token.");
+                    return;
+                }
+
+                if (peerConnection.current) {
+                    try { peerConnection.current.close(); } catch(e){}
+                }
+
+                setP2pStatus('client_gathering');
+                const detectedTarget = decoded.connectionTarget || 'global';
+                
+                // Read Host's embedded TURN settings if available
+                const hostDecodedTurn = decoded.turnConfig || null;
+                setDecodedTurnConfig(hostDecodedTurn);
+
+                try {
+                    const pc = new RTCPeerConnection(buildIceServers(hostDecodedTurn));
+                    peerConnection.current = pc;
+                    
+                    pc.oniceconnectionstatechange = () => {
+                        console.log("Client ICE connection change:", pc.iceConnectionState);
+                        if (pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'closed') {
+                            showMessage("P2P Route failed. Verify your TURN settings.");
+                            setIsConnecting(false);
+                        }
+                    };
+
+                    pc.ondatachannel = (event) => setupDataChannel(event.channel);
+
+                    await pc.setRemoteDescription(decoded);
+                    const answer = await pc.createAnswer();
+                    await pc.setLocalDescription(answer);
+
+                    const hasTurn = !!(hostDecodedTurn || turnUrl.trim());
+                    await waitForIceGathering(pc, detectedTarget, hasTurn);
+                    
+                    // Host already has the TURN credentials, so client doesn't need to re-encode them
+                    setLocalToken(encodeToken(pc.localDescription, detectedTarget, null));
+                    setP2pStatus('client_wait_host');
+                } catch (e) {
+                    console.error("connectToHostAsClient failed:", e);
+                    setP2pStatus('client_input_offer');
+                    showMessage("Failed to process Host Offer" + (e?.message ? `: ${e.message}` : '.'));
+                }
+            };
+
+            const copyToClipboard = (text) => {
+                const el = document.createElement('textarea');
+                el.value = text; document.body.appendChild(el); el.select();
+                document.execCommand('copy'); document.body.removeChild(el);
+                showMessage("Copied to clipboard!");
+            };
+
+            const sendChatMessage = (e) => {
+                e.preventDefault();
+                if (!chatInput.trim() || !dataChannel.current || dataChannel.current.readyState !== 'open') return;
+                const msg = chatInput.trim();
+                dataChannel.current.send(JSON.stringify({ type: 'CHAT', payload: msg }));
+                setChatMessages(prev => [...prev, { sender: 'Me', text: msg, id: Date.now() }]);
+                setChatInput('');
+            };
+
+            const chooseHostColor = (color) => {
+                setMyRole(color);
+                if (dataChannel.current && dataChannel.current.readyState === 'open') {
+                    dataChannel.current.send(JSON.stringify({ type: 'SYNC', payload: { roleAssignment: color }, isMove: false }));
+                }
+                showMessage(`You swapped seats! Playing as ${color === 'B' ? 'Black' : 'White'}.`);
+            };
+
+            // Broadcast Unconfirmed Moves (Preview) to Opponent
+            useEffect(() => {
+                if (playMode !== 'local' && p2pStatus === 'connected' && dataChannel.current?.readyState === 'open') {
+                    const previewId = (pendingAction && pendingAction.type === 'move') ? pendingAction.id : null;
+                    try { dataChannel.current.send(JSON.stringify({ type: 'PREVIEW', payload: previewId })); } catch (e) {}
+                }
+            }, [pendingAction, playMode, p2pStatus]);
+
+            // ---- DYNAMIC BOARD CONFIGURATION SYNC ----
+            const handleBoardStyleChange = (newMode) => {
+                setMode(newMode); playPop();
+                if (playMode === 'local') return;
+                if (playMode === 'p2p_host' && p2pStatus === 'connected') {
+                    const tempGraph = generateGraph(radius, newMode, orientation);
+                    const mockNodes = {}; Object.keys(tempGraph.nodes).forEach(id => mockNodes[id] = null);
+                    updateGameSession({
+                        mode: newMode, board: mockNodes, prisoners: { B: 0, W: 0 }, passes: 0, lastMove: null, history: [],
+                        gameOver: false, finalScores: null, winnerMessage: null, clearHistory: true
+                    }, false);
+                }
+            };
+
+            const handleBoardSizeChange = (newRadius) => {
+                setRadius(newRadius); playPop();
+                if (playMode === 'local') return;
+                if (playMode === 'p2p_host' && p2pStatus === 'connected') {
+                    const tempGraph = generateGraph(newRadius, mode, orientation);
+                    const mockNodes = {}; Object.keys(tempGraph.nodes).forEach(id => mockNodes[id] = null);
+                    updateGameSession({
+                        radius: newRadius, board: mockNodes, prisoners: { B: 0, W: 0 }, passes: 0, lastMove: null, history: [],
+                        gameOver: false, finalScores: null, winnerMessage: null, clearHistory: true
+                    }, false);
+                }
+            };
+
+            // ---- GAMEPLAY ACTIONS WITH CONFIRM OVERLAYS ----
+            const isMyTurn = useMemo(() => {
+                if (playMode === 'local') return true;
+                return currentPlayer === myRole;
+            }, [playMode, currentPlayer, myRole]);
+
+            const validateNodeClick = useCallback((id) => {
+                if (gameOver || board[id] !== null || !board.hasOwnProperty(id)) return null;
+                if (!isMyTurn) { showMessage("It is your peer's turn!"); return null; }
+
+                const newBoard = { ...board };
+                newBoard[id] = currentPlayer;
+                const enemyColor = currentPlayer === 'B' ? 'W' : 'B';
+                let capturedIds = [];
+
+                for (let nId of graph.adjacency[id]) {
+                    if (newBoard[nId] === enemyColor) {
+                        const { group, liberties } = getGroupAndLiberties(newBoard, nId, enemyColor, graph.adjacency);
+                        if (liberties === 0) group.forEach(g => capturedIds.push(g.id));
+                    }
+                }
+                const uniqueCaptures = [...new Set(capturedIds)];
+                uniqueCaptures.forEach(capId => { newBoard[capId] = null; });
+
+                const selfGroup = getGroupAndLiberties(newBoard, id, currentPlayer, graph.adjacency);
+                if (selfGroup.liberties === 0 && uniqueCaptures.length === 0) {
+                    showMessage("Suicide is forbidden. Check your liberties."); return null;
+                }
+
+                const boardHash = getBoardString(newBoard);
+                const historyArray = history instanceof Set ? Array.from(history) : (history || []);
+                if (historyArray.includes(boardHash)) {
+                    showMessage("Invalid Move: Ko Rule."); return null;
+                }
+
+                return { newBoard, uniqueCaptures, historyArray, boardHash };
+            }, [board, currentPlayer, gameOver, history, isMyTurn, graph, showMessage]);
+
+            const executeAction = useCallback((action) => {
+                if (!action) return;
+                playPop();
+
+                if (action.type === 'move') {
+                    const { id, newBoard, uniqueCaptures, historyArray, boardHash } = action;
+                    setActionHistory(prev => [...prev, { board, currentPlayer, prisoners, passes, lastMove, historySet: new Set(history) }]);
+                    const nextHistory = new Set(historyArray); nextHistory.add(boardHash);
+                    updateGameSession({
+                        board: newBoard, prisoners: { ...prisoners, [currentPlayer]: prisoners[currentPlayer] + uniqueCaptures.length },
+                        history: nextHistory, currentPlayer: currentPlayer === 'B' ? 'W' : 'B', passes: 0, lastMove: id
+                    }, true);
+                    if (playMode !== 'local') setLastMoveTime(Date.now());
+                } else if (action.type === 'pass') {
+                    setActionHistory(prev => [...prev, { board, currentPlayer, prisoners, passes, lastMove, historySet: new Set(history) }]);
+                    const newPasses = passes + 1;
+                    if (newPasses >= 2) {
+                        const computedScore = calculateScore(board, graph.adjacency);
+                        updateGameSession({ gameOver: true, finalScores: computedScore, winnerMessage: computedScore.B > computedScore.W ? 'Black Wins!' : 'White Wins!' }, true);
+                    } else {
+                        updateGameSession({ passes: newPasses, currentPlayer: currentPlayer === 'B' ? 'W' : 'B' }, true);
+                        showMessage(`${currentPlayer === 'B' ? 'Black' : 'White'} passed.`);
+                    }
+                    if (playMode !== 'local') setLastMoveTime(Date.now());
+                } else if (action.type === 'resign') {
+                    updateGameSession({ gameOver: true, finalScores: liveScore, winnerMessage: `${currentPlayer === 'B' ? 'White' : 'Black'} wins by resignation.` });
+                }
+
+                setPendingAction(null);
+            }, [board, currentPlayer, prisoners, passes, lastMove, history, liveScore, playMode, graph.adjacency, updateGameSession, showMessage]);
+
+            const handleNodeClick = useCallback((id) => {
+                const result = validateNodeClick(id);
+                if (result) {
+                    const action = { type: 'move', id, ...result };
+                    if (playMode === 'local') executeAction(action); else setPendingAction(action);
+                }
+            }, [validateNodeClick, playMode, executeAction]);
+
+            const handlePassClick = () => {
+                if (gameOver) return;
+                if (!isMyTurn) { showMessage("It is your peer's turn!"); return; }
+                if (playMode === 'local') executeAction({ type: 'pass' }); else setPendingAction({ type: 'pass' });
+            };
+
+            const handleResignClick = () => {
+                if (gameOver) return;
+                if (playMode === 'local' && movesHaveBegun) executeAction({ type: 'resign' }); else if (movesHaveBegun) setPendingAction({ type: 'resign' });
+            };
+
+            const executePendingAction = () => { if (pendingAction) executeAction(pendingAction); };
+
+            const areSelectorsDisabled = useMemo(() => {
+                if (playMode === 'p2p_client') return true;
+                return movesHaveBegun && !gameOver;
+            }, [playMode, movesHaveBegun, gameOver]);
+
+            useEffect(() => {
+                if (playMode === 'local' || !lastMoveTime) { setUndoTimeLeft(0); return; }
+                const updateTimer = () => {
+                    const elapsed = Date.now() - lastMoveTime;
+                    const remaining = Math.max(0, 5000 - elapsed);
+                    setUndoTimeLeft(remaining);
+                    if (remaining > 0) { const frame = setTimeout(updateTimer, 50); return () => clearTimeout(frame); }
+                };
+                return updateTimer();
+            }, [lastMoveTime, playMode]);
+
+            const isResignation = gameOver && winnerMessage && winnerMessage.includes('resignation');
+            const canUndo = actionHistory.length > 0 && (
+                playMode === 'local' || isResignation || (actionHistory[actionHistory.length - 1].currentPlayer === myRole && undoTimeLeft > 0)
+            );
+
+            const handleUndo = () => {
+                if (!canUndo) return;
+                performLocalUndo();
+                if (playMode !== 'local' && dataChannel.current?.readyState === 'open') dataChannel.current.send(JSON.stringify({ type: 'UNDO' }));
+            };
+
+            const isInterfaceVisible = useMemo(() => {
+                if (playMode === 'local') return true;
+                return p2pStatus === 'connected';
+            }, [playMode, p2pStatus]);
+
+            // Modular Score Block
+            const renderScoringBlock = (visibilityClass) => (
+                <div className={`bg-stone-900 p-2 sm:p-3 rounded-xl border border-stone-800 shadow-md relative animate-in fade-in duration-300 shrink-0 z-10 ${visibilityClass}`}>
+                    <div className="flex justify-between items-center">
+                        <div className={`flex flex-col items-center flex-1 transition-opacity ${currentPlayer === 'B' && !gameOver ? 'opacity-100' : 'opacity-50'}`}>
+                            <div className="text-2xl font-black text-stone-100">{liveScore.B}</div>
+                            <div className="w-6 h-6 rounded-full bg-gradient-to-br from-[#555] to-[#0a0a0a] shadow border border-[#222] my-1 relative">
+                                {currentPlayer === 'B' && !gameOver && <span className="absolute -top-0.5 -right-0.5 w-2 h-2 bg-amber-500 rounded-full border border-stone-900 animate-pulse"></span>}
+                            </div>
+                            <div className="text-[9px] font-bold text-stone-400 uppercase tracking-wider">Black</div>
+                            <div className="text-[10px] text-stone-500 mt-0.5 font-medium">Prisoners: <span className="text-stone-300">{prisoners.B}</span></div>
+                        </div>
+
+                        <div className="flex flex-col items-center px-1">
+                            <div className="bg-stone-800 rounded-full p-1.5 text-amber-500 mb-0.5"><Calculator size={12}/></div>
+                            <span className="text-[8px] font-bold text-stone-500 uppercase tracking-widest mb-1">Live Area</span>
+                            {!gameOver && (
+                                <div className="text-[9px] font-black px-1.5 py-0.5 rounded bg-stone-950 uppercase tracking-wider text-center mt-1 text-amber-500">
+                                    {playMode !== 'local' ? (
+                                        isMyTurn ? <span>Your Turn</span> : <span className="text-stone-400 font-normal">Peer's Turn</span>
+                                    ) : (
+                                        <span>{currentPlayer === 'B' ? 'Black' : 'White'}'s Turn</span>
+                                    )}
+                                </div>
+                            )}
+                        </div>
+
+                        <div className={`flex flex-col items-center flex-1 transition-opacity ${currentPlayer === 'W' && !gameOver ? 'opacity-100' : 'opacity-50'}`}>
+                            <div className="text-2xl font-black text-stone-100">{liveScore.W}</div>
+                            <div className="w-6 h-6 rounded-full bg-gradient-to-br from-[#fff] to-[#bdbdbd] shadow border border-[#ccc] my-1 relative">
+                                {currentPlayer === 'W' && !gameOver && <span className="absolute -top-0.5 -right-0.5 w-2 h-2 bg-amber-500 rounded-full border border-stone-900 animate-pulse"></span>}
+                            </div>
+                            <div className="text-[9px] font-bold text-stone-400 uppercase tracking-wider">White</div>
+                            <div className="text-[10px] text-stone-500 mt-0.5 font-medium">Prisoners: <span className="text-stone-300">{prisoners.W}</span></div>
+                        </div>
+                    </div>
+                </div>
+            );
+
+            const configBlock = (
+                <>
+                    {p2pStatus !== 'connected' && (
+                        <div className="grid grid-cols-3 bg-stone-900 p-1 rounded-xl border border-stone-800 shadow-sm shrink-0">
+                            <button onClick={() => switchMode('local')} className={`py-2 text-[11px] font-black rounded-lg transition-all ${playMode === 'local' ? 'bg-amber-500 text-stone-950 shadow' : 'text-stone-400 hover:text-stone-200'}`}>
+                                Local
+                            </button>
+                            <button onClick={() => switchMode('host')} className={`py-2 text-[11px] font-black rounded-lg transition-all flex items-center justify-center gap-1 ${playMode === 'p2p_host' ? 'bg-amber-500 text-stone-950 shadow' : 'text-stone-400 hover:text-stone-200'}`}>
+                                Host Game
+                            </button>
+                            <button onClick={() => switchMode('client')} className={`py-2 text-[11px] font-black rounded-lg transition-all flex items-center justify-center gap-1 ${playMode === 'p2p_client' ? 'bg-amber-500 text-stone-950 shadow' : 'text-stone-400 hover:text-stone-200'}`}>
+                                Join Match
+                            </button>
+                        </div>
+                    )}
+
+                    {playMode !== 'local' && p2pStatus !== 'connected' && (
+                        <div className="bg-stone-900 border border-stone-800 rounded-xl p-4 shadow-md flex flex-col gap-4 shrink-0">
+                            <h3 className="text-xs font-black text-amber-500 uppercase tracking-wider border-b border-stone-800 pb-2">
+                                {playMode === 'p2p_host' ? 'Host Setup' : 'Join a Match'}
+                            </h3>
+
+                            {['host_idle', 'client_input_offer'].includes(p2pStatus) && playMode === 'p2p_host' && (
+                                <div className="flex flex-col gap-1">
+                                    <label className="text-[10px] font-bold text-stone-500 uppercase tracking-wider">Network Mode</label>
+                                    <div className="grid grid-cols-2 bg-stone-950 p-1 rounded-lg border border-stone-800">
+                                        <button type="button" onClick={() => setConnectionTarget('global')} className={`py-1.5 text-[10px] font-bold rounded transition-all ${connectionTarget === 'global' ? 'bg-amber-500 text-stone-950 font-black shadow' : 'text-stone-400 hover:text-stone-200'}`}>
+                                            Online (Internet)
+                                        </button>
+                                        <button type="button" onClick={() => setConnectionTarget('local')} className={`py-1.5 text-[10px] font-bold rounded transition-all ${connectionTarget === 'local' ? 'bg-amber-500 text-stone-950 font-black shadow' : 'text-stone-400 hover:text-stone-200'}`}>
+                                            Offline (Same Wi-Fi)
+                                        </button>
+                                    </div>
+                                </div>
+                            )}
+
+                            {p2pStatus === 'host_idle' && playMode === 'p2p_host' && connectionTarget === 'global' && (
+                                <div className="flex flex-col gap-1">
+                                    <button type="button" onClick={() => setShowTurnConfig(v => !v)} className="text-[10px] font-bold text-stone-500 hover:text-stone-300 flex items-center gap-1 transition-colors uppercase tracking-wider font-semibold">
+                                        <span className={`transition-transform inline-block ${showTurnConfig ? 'rotate-90' : ''} mr-1`}>▶</span>TURN Server Configuration
+                                    </button>
+                                    {showTurnConfig && (
+                                        <div className="flex flex-col gap-1.5 p-2 bg-stone-950 rounded-lg border border-stone-800 animate-in slide-in-from-top-1">
+                                            {/* Sub-tab selection between manual static credentials or dynamic auto fetchers */}
+                                            <div className="grid grid-cols-2 bg-stone-900 p-0.5 rounded border border-stone-800 mb-1">
+                                                <button 
+                                                    type="button" 
+                                                    onClick={() => setTurnConfigMode('manual')} 
+                                                    className={`py-1 text-[9px] font-bold rounded transition-all ${turnConfigMode === 'manual' ? 'bg-stone-800 text-amber-500 font-extrabold shadow' : 'text-stone-400 hover:text-stone-200'}`}
+                                                >
+                                                    Static Credentials
+                                                </button>
+                                                <button 
+                                                    type="button" 
+                                                    onClick={() => setTurnConfigMode('api')} 
+                                                    className={`py-1 text-[9px] font-bold rounded transition-all ${turnConfigMode === 'api' ? 'bg-stone-800 text-amber-500 font-extrabold shadow' : 'text-stone-400 hover:text-stone-200'}`}
+                                                >
+                                                    Dynamic API Credentials
+                                                </button>
+                                            </div>
+
+                                            {turnConfigMode === 'manual' ? (
+                                                <>
+                                                    <div className="flex flex-col gap-1">
+                                                        <label className="text-[9px] text-stone-500 uppercase font-bold">TURN URL(s)</label>
+                                                        <input 
+                                                            value={turnUrl} 
+                                                            onChange={e => setTurnUrl(e.target.value)} 
+                                                            placeholder="turn:yourserver.com:3478" 
+                                                            className="bg-stone-900 border border-stone-700 rounded px-2 py-1 text-[10px] text-stone-200 outline-none focus:border-amber-500 font-mono w-full" 
+                                                            disabled={isConnecting}
+                                                        />
+                                                    </div>
+                                                    <div className="grid grid-cols-2 gap-1">
+                                                        <input value={turnUsername} onChange={e => setTurnUsername(e.target.value)} placeholder="Username" className="bg-stone-900 border border-stone-700 rounded px-2 py-1 text-[10px] text-stone-200 outline-none focus:border-amber-500" disabled={isConnecting} />
+                                                        <input value={turnCredential} onChange={e => setTurnCredential(e.target.value)} placeholder="Credential" type="password" className="bg-stone-900 border border-stone-700 rounded px-2 py-1 text-[10px] text-stone-200 outline-none focus:border-amber-500" disabled={isConnecting} />
+                                                    </div>
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <div className="flex flex-col gap-1">
+                                                        <label className="text-[9px] text-stone-500 uppercase font-bold">Endpoint URL</label>
+                                                        <input 
+                                                            value={apiEndpoint} 
+                                                            onChange={e => setApiEndpoint(e.target.value)} 
+                                                            placeholder="https://api.turnprovider.com/_turn/" 
+                                                            className="bg-stone-900 border border-stone-700 rounded px-2 py-1 text-[10px] text-stone-200 outline-none focus:border-amber-500 w-full font-mono" 
+                                                            disabled={isConnecting}
+                                                        />
+                                                    </div>
+                                                    <div className="grid grid-cols-2 gap-1">
+                                                        <div className="flex flex-col gap-1">
+                                                            <input 
+                                                                value={apiIdent} 
+                                                                onChange={e => setApiIdent(e.target.value)} 
+                                                                placeholder="API Ident / Username" 
+                                                                className="bg-stone-900 border border-stone-700 rounded px-2 py-1 text-[10px] text-stone-200 outline-none focus:border-amber-500 w-full" 
+                                                                disabled={isConnecting}
+                                                            />
+                                                        </div>
+                                                        <div className="flex flex-col gap-1">
+                                                            <input 
+                                                                value={apiSecret} 
+                                                                onChange={e => setApiSecret(e.target.value)} 
+                                                                placeholder="Secret Token" 
+                                                                type="password"
+                                                                className="bg-stone-900 border border-stone-700 rounded px-2 py-1 text-[10px] text-stone-200 outline-none focus:border-amber-500 w-full" 
+                                                                disabled={isConnecting}
+                                                            />
+                                                        </div>
+                                                    </div>
+                                                    <div className="flex flex-col gap-1">
+                                                        <input 
+                                                            value={apiChannel} 
+                                                            onChange={e => setApiChannel(e.target.value)} 
+                                                            placeholder="Channel / Room Path (Optional)" 
+                                                            className="bg-stone-900 border border-stone-700 rounded px-2 py-1 text-[10px] text-stone-200 outline-none focus:border-amber-500 w-full" 
+                                                            disabled={isConnecting}
+                                                        />
+                                                    </div>
+                                                </>
+                                            )}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+
+                            {playMode === 'p2p_host' && (
+                                <>
+                                    {p2pStatus === 'host_idle' && (
+                                        <div className="flex flex-col items-center justify-center py-4 gap-3">
+                                            <p className="text-xs text-stone-400 font-bold">Host a new match and invite a friend.</p>
+                                            <button onClick={generateRoomToken} className="bg-amber-600 hover:bg-amber-500 text-stone-950 font-bold px-6 py-2 rounded-lg text-sm shadow transition-all">
+                                                Create Room
+                                            </button>
+                                        </div>
+                                    )}
+                                    {p2pStatus === 'host_gathering' && (
+                                        <div className="flex flex-col items-center justify-center py-6 gap-3">
+                                            <Loader2 size={32} className="text-amber-500 animate-spin" />
+                                            <p className="text-xs text-stone-400 font-bold">Inspecting network configuration routes & compiling TURN endpoints...</p>
+                                        </div>
+                                    )}
+                                    {p2pStatus === 'host_wait_answer' && (
+                                        <>
+                                            <div className="flex flex-col gap-1">
+                                                <label className="text-[10px] font-bold text-stone-500">1. Send this Offer Code to your friend</label>
+                                                <div className="flex gap-2">
+                                                    <input readOnly value={localToken} className="bg-stone-950 text-stone-400 text-xs p-2 rounded flex-1 border border-stone-800 outline-none select-all font-mono" />
+                                                    <button onClick={() => copyToClipboard(localToken)} className="bg-stone-800 hover:bg-stone-700 text-white px-3 rounded flex items-center gap-1 text-xs transition-colors"><Copy size={12}/> Copy</button>
+                                                </div>
+                                            </div>
+                                            <div className="flex flex-col gap-1">
+                                                <label className="text-[10px] font-bold text-stone-500">2. Paste their Answer Code here</label>
+                                                <div className="flex gap-2">
+                                                    <input disabled={isConnecting} value={remoteToken} onChange={(e) => setRemoteToken(e.target.value)} placeholder="Paste answer string..." className="bg-stone-950 text-stone-200 text-xs p-2 rounded flex-1 border border-stone-700 outline-none focus:border-amber-500 font-mono disabled:opacity-50" />
+                                                    <button disabled={isConnecting || !remoteToken} onClick={acceptAnswerAsHost} className="bg-amber-600 hover:bg-amber-500 disabled:bg-stone-800 disabled:text-stone-500 disabled:cursor-not-allowed text-stone-950 font-bold px-4 rounded text-xs transition-colors flex items-center justify-center gap-1.5 min-w-[84px]">
+                                                        {isConnecting ? (
+                                                            <>
+                                                                <Loader2 size={12} className="animate-spin" />
+                                                                Connecting
+                                                            </>
+                                                        ) : (
+                                                            "Connect"
+                                                        )}
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        </>
+                                    )}
+                                </>
+                            )}
+
+                            {playMode === 'p2p_client' && (
+                                <>
+                                    {p2pStatus === 'client_input_offer' && (
+                                        <div className="flex flex-col gap-1">
+                                            <label className="text-[10px] font-bold text-stone-500">1. Paste the Host's Offer Code</label>
+                                            <div className="flex gap-2">
+                                                <input value={remoteToken} onChange={(e) => setRemoteToken(e.target.value)} placeholder="Paste offer here..." className="bg-stone-950 text-stone-200 text-xs p-2 rounded flex-1 border border-stone-700 outline-none focus:border-amber-500 font-mono" />
+                                                <button onClick={connectToHostAsClient} disabled={!remoteToken} className="bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-stone-950 font-bold px-4 rounded text-xs transition-opacity">Generate</button>
+                                            </div>
+                                        </div>
+                                    )}
+                                    {p2pStatus === 'client_gathering' && (
+                                        <div className="flex flex-col items-center justify-center py-6 gap-3">
+                                            <Loader2 size={32} className="text-amber-500 animate-spin" />
+                                            <p className="text-xs text-stone-400 font-bold">Packaging custom structural handshake...</p>
+                                        </div>
+                                    )}
+                                    {p2pStatus === 'client_wait_host' && (
+                                        <div className="flex flex-col gap-1 mt-2 p-3 bg-stone-950 border border-stone-800 rounded">
+                                            <label className="text-[10px] font-bold text-emerald-500">2. Success! Send this Answer Code back</label>
+                                            <div className="flex gap-2">
+                                                <input readOnly value={localToken} className="bg-stone-900 text-stone-400 text-xs p-2 rounded flex-1 border border-stone-800 outline-none select-all font-mono" />
+                                                <button onClick={() => copyToClipboard(localToken)} className="bg-stone-800 hover:bg-stone-700 text-white px-3 rounded flex items-center gap-1 text-xs transition-colors"><Copy size={12}/> Copy</button>
+                                            </div>
+                                            {decodedTurnConfig && (
+                                                <p className="text-[9px] text-emerald-500 leading-normal mt-1.5">
+                                                    ✔ Host's TURN Server detected and integrated into your connection route automatically!
+                                                </p>
+                                            )}
+                                        </div>
+                                    )}
+                                </>
+                            )}
+                        </div>
+                    )}
+
+                    {/* ACTIVE P2P LOBBY STATUS */}
+                    {playMode !== 'local' && p2pStatus === 'connected' && (
+                        <div className={`bg-stone-900 border rounded-xl p-3 shadow-md flex justify-between items-center animate-in fade-in duration-300 shrink-0 ${isOpponentOnline ? 'border-emerald-900' : 'border-amber-900'}`}>
+                            <div className={`flex items-center gap-2 text-xs font-bold ${isOpponentOnline ? 'text-emerald-500' : 'text-amber-500'}`}>
+                                <Wifi size={16} className={!isOpponentOnline ? "opacity-50" : ""} />
+                                {isOpponentOnline ? `Peer Online` : 'Peer Offline / Away'}
+                            </div>
+                            <div className="flex items-center gap-3">
+                                <button onClick={() => switchMode('local')} className="bg-red-950/40 text-red-400 border border-red-900/40 hover:bg-red-900/50 px-3 py-1.5 rounded-md text-[11px] font-bold transition-colors">Leave</button>
+                            </div>
+                        </div>
+                    )}
+
+                    {isInterfaceVisible && (
+                        <div className="bg-stone-900 rounded-xl border border-stone-800 p-3 shadow-md animate-in fade-in duration-300 shrink-0">
+                            <div className="grid grid-cols-2 gap-3 mb-2">
+                                <div className="flex flex-col gap-1">
+                                    <div className="flex justify-between items-center"><label className="text-[10px] font-bold text-stone-500 uppercase tracking-wider">Style</label></div>
+                                    <select value={mode} disabled={areSelectorsDisabled} onChange={(e) => handleBoardStyleChange(e.target.value)} className="bg-stone-950 text-amber-400 border border-stone-700 rounded-lg px-2.5 py-1.5 outline-none text-[11px] font-bold cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed">
+                                        <option value="vertices">Liberty 3</option>
+                                        <option value="faces">Liberty 6</option>
+                                    </select>
+                                </div>
+                                <div className="flex flex-col gap-1">
+                                    <div className="flex justify-between items-center"><label className="text-[10px] font-bold text-stone-500 uppercase tracking-wider">Size</label></div>
+                                    <select value={radius} disabled={areSelectorsDisabled} onChange={(e) => handleBoardSizeChange(Number(e.target.value))} className="bg-stone-950 text-stone-200 border border-stone-700 rounded-lg px-2.5 py-1.5 outline-none text-[11px] font-bold cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed">
+                                        {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((val) => (<option key={val} value={val}>Radius {val}</option>))}
+                                    </select>
+                                </div>
+                                <div className="flex flex-col gap-1">
+                                    <div className="flex justify-between items-center"><label className="text-[10px] font-bold text-stone-500 uppercase tracking-wider">Orientation</label></div>
+                                    <button onClick={() => { setOrientation(o => o === 'vertical' ? 'horizontal' : 'vertical'); playPop(); }} className="bg-stone-950 text-stone-200 border border-stone-700 rounded-lg px-2.5 py-1.5 outline-none text-[11px] font-bold hover:bg-stone-800 transition-colors flex items-center justify-between">
+                                        {orientation === 'vertical' ? 'Vertical' : 'Horizontal'}
+                                        <RotateCcw size={12} className={`transition-transform ${orientation === 'vertical' ? '' : '-rotate-90'}`} />
+                                    </button>
+                                </div>
+                                {playMode !== 'local' && (
+                                    <div className="flex flex-col gap-1 animate-in fade-in duration-300">
+                                        <div className="flex justify-between items-center"><label className="text-[10px] font-bold text-stone-500 uppercase tracking-wider">Your Color</label></div>
+                                        <select value={myRole || 'B'} disabled={playMode === 'p2p_client'} onChange={(e) => chooseHostColor(e.target.value)} className="bg-stone-950 text-stone-200 border border-stone-700 rounded-lg px-2.5 py-1.5 outline-none text-[11px] font-bold cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed">
+                                            <option value="B">Black</option>
+                                            <option value="W">White</option>
+                                        </select>
+                                    </div>
+                                )}
+                            </div>
+
+                            <button onClick={() => setShowRules(!showRules)} className={`w-full text-[11px] font-bold flex items-center gap-1.5 justify-center py-2 transition-colors border-t border-stone-800 ${showRules ? 'text-amber-500' : 'text-stone-400 hover:text-stone-200'}`}>
+                                <BookOpen size={12} /> {showRules ? 'Hide Rules' : 'View Rules'}
+                            </button>
+                            {showRules && (
+                                <div className="text-[11px] text-stone-300 mt-1 p-3 bg-stone-950 rounded-lg space-y-2.5 leading-relaxed border border-stone-800 animate-in slide-in-from-top-2 shadow-inner">
+                                    <p><strong className="text-stone-100">{mode === 'vertices' ? 'Liberty 3 (Vertices):' : 'Liberty 6 (Faces): '}</strong>{mode === 'vertices' ? 'Stones are placed on the intersections of the hexagonal grid. Most interior intersections connect to exactly 3 adjacent points, providing a maximum of 3 liberties. Combat is tight and lethal.' : 'Stones are placed within the hexagonal cells. Each cell shares an edge with up to 6 neighbors, representing 6 potential liberties. Groups are highly resilient.'}</p>
+                                    <p><strong className="text-stone-100">Stones: </strong>Players possess an unlimited supply of stones. The match proceeds until consecutive passes conclude the game.</p>
+                                    <p><strong className="text-stone-100">Scoring: </strong>The final score comprises all living stones belonging to a player, plus any empty territory entirely enclosed by those stones. White receives a komi of 6.5 points to compensate for Black's initial move advantage.</p>
+                                </div>
+                            )}
+                        </div>
+                    )}
+                </>
+            );
+
+            return (
+                <div className="min-h-[100dvh] landscape:h-[100dvh] no-select flex flex-col items-center py-2 px-2 sm:px-4 portrait:pb-12 landscape:overflow-hidden bg-[#0c0a09]">
+                    <div className="w-full h-full max-w-7xl portrait:max-w-2xl flex flex-col gap-3 mx-auto">
+                        <div className="text-center w-full pb-2 border-b border-stone-800 shrink-0 relative flex items-center justify-center min-h-[48px]">
+                            <h1 className="text-2xl md:text-3xl font-black text-amber-500 tracking-tight flex items-center justify-center gap-2">
+                                <Hexagon className="w-7 h-7 animate-spin-slow" /> Hex Go Suite
+                            </h1>
+                            {isInstallable && !isPWAInstalled && (
+                                <button 
+                                    onClick={triggerPwaInstallation} 
+                                    className="absolute right-0 p-2 rounded-lg bg-stone-900 border border-stone-800 text-amber-500 hover:text-amber-400 hover:bg-stone-800 hover:border-stone-700 transition-all flex overflow-hidden pwa-shine-once shadow-md group"
+                                    title="Install HexGo"
+                                >
+                                    <Download size={18} />
+                                </button>
+                            )}
+                        </div>
+
+                        <div className="flex-1 min-h-0 flex portrait:flex-col landscape:flex-row gap-3 w-full landscape:items-stretch">
+                            <div className="flex flex-col gap-3 shrink-0 landscape:hidden">
+                                {configBlock}
+                            </div>
+
+                            <div className="w-full landscape:flex-[1.5] xl:landscape:flex-[2] flex flex-col gap-3 min-h-0 landscape:h-full">
+                                {isInterfaceVisible && (
+                                    <>
+                                        {renderScoringBlock("landscape:hidden")}
+
+                                        <div className="flex-1 min-h-0 flex items-center justify-center relative w-full">
+                                            <div className="w-full max-w-[95vw] max-h-full aspect-square border-[6px] sm:border-[10px] border-stone-800 rounded-xl shadow-xl bg-[#d39c65] relative overflow-hidden animate-in fade-in duration-300">
+                                                <svg viewBox={viewBoxStr} className="absolute inset-0 w-full h-full p-2 sm:p-4">
+                                                    <defs>
+                                                        <radialGradient id="gradB" cx="30%" cy="30%" r="70%"><stop offset="0%" stopColor="#555" /><stop offset="30%" stopColor="#222" /><stop offset="100%" stopColor="#0a0a0a" /></radialGradient>
+                                                        <radialGradient id="gradW" cx="30%" cy="30%" r="70%"><stop offset="0%" stopColor="#ffffff" /><stop offset="80%" stopColor="#e0e0e0" /><stop offset="100%" stopColor="#bdbdbd" /></radialGradient>
+                                                        <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0.5" dy="2" stdDeviation="1.5" floodOpacity="0.45" /></filter>
+                                                    </defs>
+
+                                                    <g id="board-matrix-lines">
+                                                        {mode === 'faces' ? (
+                                                            graph.renderHexes.map(hex => <polygon key={`hx-${hex.id}`} points={hexPoints} transform={`translate(${hex.x}, ${hex.y})`} fill="#d8a670" stroke="#8B5A2B" strokeWidth="1.2" />)
+                                                        ) : (
+                                                            graph.renderEdges.map(edge => <line key={`ed-${edge.id}`} x1={edge.v1.x} y1={edge.v1.y} x2={edge.v2.x} y2={edge.v2.y} stroke="#8B5A2B" strokeWidth="2.2" strokeLinecap="round" />)
+                                                        )}
+                                                    </g>
+
+                                                    <g id="territory-hints">
+                                                        {Object.values(graph.nodes).map(node => {
+                                                            const tColor = liveScore.territory[node.id];
+                                                            if (!board[node.id] && tColor && mode === 'faces') {
+                                                                return <circle key={`terr-${node.id}`} cx={node.x} cy={node.y} r={HEX_SIZE * 0.25} fill={tColor === 'B' ? 'rgba(0, 0, 0, 0.15)' : 'rgba(255, 255, 255, 0.25)'} className="pointer-events-none transition-all duration-300" />;
+                                                            }
+                                                            return null;
+                                                        })}
+                                                    </g>
+
+                                                    <g id="playable-nodes">
+                                                        {Object.values(graph.nodes).map(node => {
+                                                            const isNodePending = pendingAction && pendingAction.type === 'move' && pendingAction.id === node.id;
+                                                            const isNodeRemotePreview = remotePreview === node.id;
+                                                            return (
+                                                                <NodePoint key={node.id} node={node} color={board[node.id]} territoryColor={liveScore.territory[node.id]} isLastMove={lastMove === node.id} onClick={handleNodeClick} currentPlayer={currentPlayer} gameOver={gameOver} mode={mode} isMyTurn={isMyTurn} isPending={isNodePending} isRemotePreview={isNodeRemotePreview} />
+                                                            );
+                                                        })}
+                                                    </g>
+                                                </svg>
+
+                                                {gameOver && (
+                                                    <div className="absolute inset-0 bg-stone-950/85 backdrop-blur-sm flex flex-col items-center justify-center p-4 z-10 animate-in fade-in duration-200">
+                                                        <h2 className="text-xl sm:text-2xl font-black text-white tracking-widest uppercase">Game Over</h2>
+                                                        <p className="text-sm sm:text-md text-amber-500 font-bold mb-4">{winnerMessage}</p>
+
+                                                        {finalScores && (
+                                                            <div className="flex gap-2 sm:gap-4 mb-4 sm:mb-6 w-full max-w-xs">
+                                                                <div className="flex-1 text-center bg-stone-900 p-2 sm:p-2.5 rounded-lg border border-stone-700 shadow">
+                                                                    <div className="text-[9px] sm:text-[10px] font-bold text-stone-500 uppercase">Black</div>
+                                                                    <div className="text-xl sm:text-2xl font-black text-white">{finalScores.B}</div>
+                                                                </div>
+                                                                <div className="flex-1 text-center bg-stone-900 p-2 sm:p-2.5 rounded-lg border border-stone-700 shadow">
+                                                                    <div className="text-[9px] sm:text-[10px] font-bold text-stone-500 uppercase">White</div>
+                                                                    <div className="text-xl sm:text-2xl font-black text-white">{finalScores.W}</div>
+                                                                    <div className="text-[8px] sm:text-[9px] text-stone-500 font-medium">+6.5 komi</div>
+                                                                </div>
+                                                            </div>
+                                                        )}
+
+                                                        <button onClick={() => {
+                                                            if (playMode === 'local') resetGameLocal(graph.nodes, graph.totalNodes);
+                                                            else {
+                                                                const initialBoard = {}; Object.keys(graph.nodes).forEach(id => initialBoard[id] = null);
+                                                                updateGameSession({ board: initialBoard, currentPlayer: 'B', prisoners: { B: 0, W: 0 }, passes: 0, lastMove: null, history: [], gameOver: false, winnerMessage: null, finalScores: null, clearHistory: true });
+                                                            }
+                                                        }} className="bg-amber-600 hover:bg-amber-500 text-stone-950 px-4 sm:px-5 py-1.5 sm:py-2 rounded-full font-bold shadow transition-transform active:scale-95 flex items-center gap-2 text-xs sm:text-sm">
+                                                            <RotateCcw size={16} /> New Match
+                                                        </button>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        </div>
+                                    </>
+                                )}
+
+                                {pendingAction && playMode !== 'local' && (
+                                    <div className="bg-stone-900 border-2 border-amber-500 rounded-xl p-2 sm:p-3 flex items-center justify-between shadow-lg animate-pulse-slow shrink-0 z-10">
+                                        <div className="flex flex-col">
+                                            <span className="text-[9px] sm:text-[10px] uppercase font-bold text-amber-500 tracking-wider">Unconfirmed Choice</span>
+                                            <span className="text-[11px] sm:text-xs font-black text-stone-100">Confirm {pendingAction.type === 'move' ? 'Move' : pendingAction.type === 'pass' ? 'Pass' : 'Resignation'}?</span>
+                                        </div>
+                                        <div className="flex gap-2">
+                                            <button onClick={() => setPendingAction(null)} className="bg-stone-800 hover:bg-stone-700 text-stone-300 hover:text-white px-2.5 sm:px-3.5 py-1 sm:py-1.5 rounded-lg text-[10px] sm:text-xs font-bold transition-all">Cancel</button>
+                                            <button onClick={executePendingAction} className="bg-amber-500 hover:bg-amber-400 text-stone-950 px-3 sm:px-5 py-1 sm:py-1.5 rounded-lg text-[10px] sm:text-xs font-extrabold shadow transition-all active:scale-95">Confirm</button>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {isInterfaceVisible && (
+                                    <div className="grid grid-cols-3 gap-2 shrink-0">
+                                        <button onClick={handlePassClick} disabled={gameOver || !isMyTurn || (playMode !== 'local' && p2pStatus !== 'connected') || pendingAction !== null} className="bg-stone-800 hover:bg-stone-700 disabled:opacity-40 text-stone-200 py-2 rounded-lg font-bold flex flex-col items-center justify-center text-[11px] transition-colors border border-stone-700 shadow-sm"><Play size={14} className="text-emerald-500 mb-0.5" /> Pass</button>
+                                        <button onClick={handleUndo} disabled={!canUndo || pendingAction !== null} className="bg-stone-800 hover:bg-stone-700 disabled:opacity-40 text-stone-200 py-2 rounded-lg font-bold flex flex-col items-center justify-center text-[11px] transition-colors border border-stone-700 shadow-sm relative overflow-hidden"><Undo2 size={14} className={canUndo ? "text-amber-500 mb-0.5" : "text-stone-500 mb-0.5"} /><span>{playMode !== 'local' && !isResignation && undoTimeLeft > 0 && canUndo ? `Undo (${(undoTimeLeft / 1000).toFixed(1)}s)` : "Undo"}</span></button>
+                                        <button onClick={handleResignClick} disabled={gameOver || !movesHaveBegun || (playMode !== 'local' && p2pStatus !== 'connected') || pendingAction !== null} className="bg-stone-900 hover:bg-stone-800 text-rose-500 disabled:opacity-40 py-2 rounded-lg font-bold flex flex-col items-center justify-center text-[11px] transition-colors border border-stone-800 shadow-sm"><Flag size={14} className="mb-0.5" /> Resign</button>
+                                    </div>
+                                )}
+                            </div>
+
+                            <div className="w-full portrait:flex-col landscape:flex-1 landscape:max-w-[380px] xl:landscape:max-w-[420px] flex flex-col gap-3 shrink-0 landscape:h-full landscape:overflow-y-auto custom-scrollbar landscape:pr-1 pb-4">
+                                <div className="hidden landscape:flex flex-col gap-3">
+                                    {configBlock}
+                                </div>
+
+                                {isInterfaceVisible && (
+                                    <>
+                                        {renderScoringBlock("portrait:hidden")}
+
+                                        {playMode !== 'local' && p2pStatus === 'connected' && (
+                                            <div className="bg-stone-900 rounded-xl border border-stone-800 flex flex-col shadow-md overflow-hidden flex-1 min-h-[160px] landscape:min-h-[220px] portrait:max-h-[30vh] animate-in fade-in duration-300">
+                                                <div className="bg-stone-950 px-3 py-2 border-b border-stone-800 text-xs font-bold text-stone-400 flex items-center gap-2 shrink-0">
+                                                    <MessageSquare size={14} /> Match Chat
+                                                </div>
+                                                <div className="flex-1 overflow-y-auto p-2 sm:p-3 flex flex-col gap-2">
+                                                    {chatMessages.length === 0 ? (
+                                                        <div className="text-stone-600 text-[11px] text-center my-auto italic">No messages yet. Say hi!</div>
+                                                    ) : (
+                                                        chatMessages.map(msg => (
+                                                            <div key={msg.id} className={`max-w-[85%] p-2 sm:p-2.5 rounded-lg text-xs sm:text-sm ${msg.sender === 'Me' ? 'bg-amber-600 text-stone-950 self-end rounded-br-none' : 'bg-stone-800 text-stone-200 self-start rounded-bl-none'}`}>
+                                                                {msg.text}
+                                                            </div>
+                                                        ))
+                                                    )}
+                                                    <div ref={chatEndRef} />
+                                                </div>
+                                                <form onSubmit={sendChatMessage} className="p-2 bg-stone-950 border-t border-stone-800 flex gap-2 shrink-0">
+                                                    <input
+                                                        value={chatInput}
+                                                        onChange={e => setChatInput(e.target.value)}
+                                                        placeholder="Type a message..."
+                                                        className="flex-1 bg-stone-900 border border-stone-700 rounded-md px-3 py-1.5 text-xs sm:text-sm text-stone-200 outline-none focus:border-amber-500"
+                                                    />
+                                                    <button type="submit" disabled={!chatInput.trim()} className="bg-amber-500 text-stone-950 px-3 py-1.5 rounded-md disabled:opacity-50 transition-opacity flex items-center justify-center">
+                                                        <Send size={14} />
+                                                    </button>
+                                                </form>
+                                            </div>
+                                        )}
+                                    </>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+
+                    {toast && (
+                        <div className="fixed top-4 left-1/2 -translate-x-1/2 bg-stone-800 text-white px-3 sm:px-4 py-1.5 sm:py-2 rounded-full border border-stone-700 shadow-lg font-bold text-[11px] sm:text-xs z-50 flex items-center gap-1.5 whitespace-nowrap">
+                            <Info size={14} className="text-amber-500 shrink-0" /> {toast}
+                        </div>
+                    )}
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<HexGoSuite />);
+    </script>
+</body>
+</html>

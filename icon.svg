@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="100%" height="100%">
+  <defs>
+    <!-- Premium dark background stone gradient -->
+    <radialGradient id="bg-grad" cx="50%" cy="50%" r="70%">
+      <stop offset="0%" stop-color="#1c1917" />
+      <stop offset="100%" stop-color="#0c0a09" />
+    </radialGradient>
+
+    <!-- Warm vibrant amber/gold gradient for the primary hexagon -->
+    <linearGradient id="amber-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f59e0b" />
+      <stop offset="50%" stop-color="#fbbf24" />
+      <stop offset="100%" stop-color="#d97706" />
+    </linearGradient>
+
+    <!-- Drop shadow for structural depth -->
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="16" stdDeviation="16" flood-color="#000000" flood-opacity="0.8" />
+    </filter>
+  </defs>
+
+  <!-- Maskable-safe container background -->
+  <rect width="512" height="512" rx="112" fill="url(#bg-grad)" stroke="#272522" stroke-width="8" />
+
+  <!-- The Minimalist Hexagon Core -->
+  <!-- Perfectly proportioned, centered, and padded within the safe-zone boundaries -->
+  <g filter="url(#shadow)">
+    <polygon 
+      points="256,116 377,186 377,326 256,396 135,326 135,186" 
+      fill="none" 
+      stroke="url(#amber-grad)" 
+      stroke-width="28" 
+      stroke-linejoin="round" 
+      stroke-linecap="round"
+    />
+  </g>
+</svg>
